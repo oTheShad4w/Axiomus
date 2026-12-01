@@ -25,9 +25,9 @@ Status snapshot for continuing on a second account. AO = Arcane Odyssey.
 | Feature | flag | status |
 |---|---|---|
 | **Boat Speed** ✅ | `AxiomAO_boat_speed`, `AxiomAO_boat_speedMul` (×, def 2) | **VERIFIED LIVE** — direct `SailV.Velocity` rescale while driving moved the boat at ~60 (peak 95) vs stock 30; server did not clamp. Only rescales when already moving (keeps steer dir, no runaway, dead stop on release). |
-| Boat Rotation | `AxiomAO_boat_turn`, `AxiomAO_boat_turnMul` (def 3) | boosts `Center.TurnG` (BodyGyro) P/torque. Applied; feel-test while steering. |
+| **Boat Rotation** ✅ | `AxiomAO_boat_turn`, `AxiomAO_boat_turnMul` (def 4) | **FIXED/verified** — raw angular velocity didn't work (TurnG gyro cancels it); instead we LEAD `TurnG.CFrame` ahead in the steer direction while `SteerSeat.Steer~=0`. Test gave 163°/0.8s. Raise `boat_turnMul` for sharper. |
 | **Boat Kill** | `AxiomAO_boatkill`, `AxiomAO_boatkillMult` (def 15) | repeat-fires outgoing boat damage (`DealDamageBoat2`/`DealDamageBoatSW` attacker=arg2, `Magic.DealDamageBoat` attacker=arg1). Same proven repeat mechanism as dmg mult. **Could not verify this session** — see knockback note below; the repeat multiplies a real boat hit, so verify once a real boat hit can be landed. |
-| God Mode | `AxiomAO_godmode` (bool) | drops **incoming** Deal* (you are the victim). Covers melee/weapon/magic via the per-remote map below. Built, default off — needs a real NPC hit to confirm AO applies that damage client-side. |
+| God Mode | `AxiomAO_godmode` (bool) | drops **incoming** Deal* (you are the victim), per-remote map below. **User reports it does NOT work.** Likely cause: AO applies NPC→player damage **server-side** (the client Deal* we can block is the *attacker's* outgoing report; incoming melee isn't ours to block). Needs RE of the real damage-taken path on a clean client — may not be client-deliverable. Do not advertise as working. |
 
 ### Chest opening — the real mechanism (important)
 - Open remote: **`ReplicatedStorage.RS.Remotes.Misc.OpenChest:FireServer(chestModel)`** (found via find-remote-callers in `Modules.Inventory`). The client also parents a transient `BoolValue "Open"` to the chest first.

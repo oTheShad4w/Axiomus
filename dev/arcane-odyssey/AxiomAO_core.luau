@@ -463,10 +463,20 @@ do
                 end
                 if seat and seat:IsA("VehicleSeat") then seat.MaxSpeed = math.max(30, 30*(g.AxiomAO_boat_speedMul or 2)) end
               end
+              -- Turn: TurnG (BodyGyro) holds the script's target heading and
+              -- fights raw angular velocity, so to turn sharper we LEAD its
+              -- target — point it ahead in the steer direction while steering.
+              -- Off-steer we leave it so the boat tracks straight.
               if g.AxiomAO_boat_turn and turn and turn:IsA("BodyGyro") then
                 turn.MaxTorque = Vector3.new(1,1,1)*1e9
-                turn.P = math.max(turn.P, 3000*(g.AxiomAO_boat_turnMul or 3))
+                turn.P = math.max(turn.P, 9000)
                 turn.D = math.max(turn.D, 500)
+                local s = seat and seat.Steer
+                if type(s)=="number" and s ~= 0 and center then
+                  local pos = center.Position
+                  local lead = CFrame.new(pos)*CFrame.Angles(0, math.rad(-s*10*(g.AxiomAO_boat_turnMul or 3)), 0)*(center.CFrame-pos)
+                  turn.CFrame = CFrame.lookAt(pos, pos+lead.LookVector)
+                end
               end
             end
           end)
