@@ -26,32 +26,69 @@ g.AxiomAO_AC_maxd       = g.AxiomAO_AC_maxd       or 100000   -- auto-collect re
 g.AxiomAO_antiafk       = (g.AxiomAO_antiafk==nil)     and true  or g.AxiomAO_antiafk
 g.AxiomAO_LootCount     = g.AxiomAO_LootCount     or 0
 g.AxiomAO_AC_visited    = g.AxiomAO_AC_visited    or {}
+g.AxiomAO_godmode       = (g.AxiomAO_godmode==nil)     and false or g.AxiomAO_godmode
+g.AxiomAO_dmgMult       = g.AxiomAO_dmgMult       or 1        -- damage multiplier (repeat-fire); 1 = off
+g.AxiomAO_boat_speed    = (g.AxiomAO_boat_speed==nil)  and false or g.AxiomAO_boat_speed
+g.AxiomAO_boat_speedMul = g.AxiomAO_boat_speedMul or 2
+g.AxiomAO_boat_turn     = (g.AxiomAO_boat_turn==nil)   and false or g.AxiomAO_boat_turn
+g.AxiomAO_boat_turnMul  = g.AxiomAO_boat_turnMul  or 3
 
 -- ============================================================
--- 1) SURVIVAL — No Fall Damage + No Stamina Drain
--- Mechanism: AO combat is client-reported. Block the FireServer of
--- Combat.FallDamage / Combat.StaminaCost via a __namecall hook.
+-- 1) COMBAT HOOK — No Fall · No Stamina · God Mode · Damage Multiplier
+-- AO reports combat from the client: the attacker's client fires
+-- Deal*Damage(_, attacker, victim, ...) — attacker is arg #2, victim #3.
+--   nofall/nostam : drop FallDamage / StaminaCost FireServer
+--   godmode       : drop incoming Deal* (victim == you, attacker ~= you)
+--   dmgMult       : re-send outgoing Deal* (attacker == you) N times
+-- One hook owns all four; flags switch behaviour live.
 -- ============================================================
 do
   local Combat = game:GetService("ReplicatedStorage").RS.Remotes.Combat
   local FallDamage  = Combat:FindFirstChild("FallDamage")
   local StaminaCost = Combat:FindFirstChild("StaminaCost")
+  local DMG = {
+    DealStrengthDamage=true, DealWeaponDamage=true, DealSWDamage=true,
+    DealAttackDamage=true, DealSideDamage=true, DealBossDamage=true,
+  }
   if not g.AxiomAO_hook_installed then
+    g.AxiomAO_hook_installed = true
     local mt  = getrawmetatable(game)
     local old = mt.__namecall
     g.AxiomAO_hook_old = old
+    local refiring = false
     setreadonly(mt, false)
     mt.__namecall = newcclosure(function(self, ...)
-      if (self==FallDamage  and g.AxiomAO_nofall)
-      or (self==StaminaCost and g.AxiomAO_nostam) then
-        if getnamecallmethod()=="FireServer" then return end
+      if not refiring and getnamecallmethod()=="FireServer" and typeof(self)=="Instance" then
+        if (self==FallDamage and g.AxiomAO_nofall) or (self==StaminaCost and g.AxiomAO_nostam) then
+          return
+        end
+        if DMG[self.Name] then
+          local char = LP.Character
+          if char then
+            local args = table.pack(...)
+            local attacker, victim = args[2], args[3]
+            if g.AxiomAO_godmode and victim==char and attacker~=char then
+              return
+            end
+            local m = g.AxiomAO_dmgMult
+            if type(m)=="number" and m>1 and attacker==char and victim~=char then
+              refiring = true
+              for _=2, math.floor(m) do
+                pcall(function() self:FireServer(table.unpack(args,1,args.n)) end)
+              end
+              refiring = false
+            end
+          end
+        end
       end
       return old(self, ...)
     end)
     setreadonly(mt, true)
-    g.AxiomAO_hook_installed = true
   end
-  -- pin stamina to max while no-stam is on
+  function g.AxiomAO_setDmgMult(n)
+    n = tonumber(n); if not n then return g.AxiomAO_dmgMult end
+    g.AxiomAO_dmgMult = math.clamp(math.floor(n+0.5), 1, 100); return g.AxiomAO_dmgMult
+  end
   if not g.AxiomAO_stam_loop then
     g.AxiomAO_stam_loop = true
     task.spawn(function()
@@ -357,6 +394,63 @@ do
       end)
       g.AxiomAO_antiafk_installed=true
     end
+  end
+end
+
+-- ============================================================
+-- 7) BOAT — speed + rotation (your own boat)
+-- Boat: Center{SailV BodyVelocity, TurnG BodyGyro}, SteerSeat(VehicleSeat),
+-- Speed(IntValue), Dura/MaxDura(hull HP). The driver's client owns the boat
+-- assembly, so raising MaxSpeed/Speed (drive) and TurnG torque (heading)
+-- holds. SailV.Velocity is left to the boat script to avoid runaway.
+-- NEEDS LIVE VERIFY: requires the player's own spawned boat.
+-- ============================================================
+do
+  local function myBoat()
+    local boats = workspace:FindFirstChild("Boats")
+    if not boats then return nil end
+    local direct = boats:FindFirstChild(LP.Name.."Boat")
+    if direct then return direct end
+    for _,b in ipairs(boats:GetChildren()) do
+      local owner = b:FindFirstChild("Owner")
+      if owner and owner:IsA("ObjectValue") and owner.Value==LP then return b end
+    end
+    return nil
+  end
+  g.AxiomAO_myBoat = myBoat
+  if not g.AxiomAO_boat_loop then
+    g.AxiomAO_boat_loop = true
+    task.spawn(function()
+      while g.AxiomAO_boat_loop do
+        if g.AxiomAO_boat_speed or g.AxiomAO_boat_turn then
+          pcall(function()
+            local b = myBoat()
+            if b then
+              local center = b:FindFirstChild("Center")
+              local seat   = b:FindFirstChild("SteerSeat")
+              local speed  = b:FindFirstChild("Speed")
+              if g.AxiomAO_boat_speed then
+                local mul = g.AxiomAO_boat_speedMul or 2
+                if seat and seat:IsA("VehicleSeat") then seat.MaxSpeed = math.max(seat.MaxSpeed, 43*mul) end
+                if speed and speed:IsA("IntValue") then speed.Value = math.max(speed.Value, math.floor(43*mul)) end
+                local sail = center and center:FindFirstChild("SailV")
+                if sail and sail:IsA("BodyVelocity") then sail.MaxForce = Vector3.new(1,1,1)*1e9 end
+              end
+              if g.AxiomAO_boat_turn then
+                local tmul = g.AxiomAO_boat_turnMul or 3
+                local turn = center and center:FindFirstChild("TurnG")
+                if turn and turn:IsA("BodyGyro") then
+                  turn.MaxTorque = Vector3.new(1,1,1)*1e9
+                  turn.P = math.max(turn.P, 3000*tmul)
+                  turn.D = math.max(turn.D, 500)
+                end
+              end
+            end
+          end)
+        end
+        task.wait(0.1)
+      end
+    end)
   end
 end
 

@@ -20,6 +20,14 @@ Status snapshot for continuing on a second account. AO = Arcane Odyssey.
 | TP to quest | `AxiomAO_TPQuest()` | segmented 150-stud hops to `workspace.CurrentCamera.StoryMarker1` |
 | Auto-collect chests | `AxiomAO_StartCollect(limit?)`, `AxiomAO_StopCollect()`, `AxiomAO_AutoCollect` | fly→open→verify→skip. **Sped up** (FlySpeed 340, tight waits) |
 | Anti-AFK | `AxiomAO_antiafk` | VirtualUser on LP.Idled |
+| **Damage Multiplier** ✅ | `AxiomAO_dmgMult` (1=off, 1..100), `AxiomAO_setDmgMult(n)` | **CONFIRMED LIVE** — fresh Jaw Pirate one-shot at x5. See mechanism below. |
+
+### NEW this pass — needs live verify (built, default OFF)
+| Feature | flag | status |
+|---|---|---|
+| God Mode | `AxiomAO_godmode` (bool) | blocks **incoming** Deal* (victim==you). Logic sound; needs a real NPC hit to confirm AO routes incoming damage through the client. |
+| Boat Speed | `AxiomAO_boat_speed`, `AxiomAO_boat_speedMul` | raises `SteerSeat.MaxSpeed` + `Speed` IntValue on your boat. Needs player's own boat to verify (no boat spawned during build). |
+| Boat Rotation | `AxiomAO_boat_turn`, `AxiomAO_boat_turnMul` | boosts `Center.TurnG` (BodyGyro) P/torque. Same verify caveat. |
 
 ### Chest opening — the real mechanism (important)
 - Open remote: **`ReplicatedStorage.RS.Remotes.Misc.OpenChest:FireServer(chestModel)`** (found via find-remote-callers in `Modules.Inventory`). The client also parents a transient `BoolValue "Open"` to the chest first.
@@ -33,26 +41,38 @@ Status snapshot for continuing on a second account. AO = Arcane Odyssey.
 - `Misc.OpenChest`, `Misc.Dig`, `Misc.ChestSetup`, `Misc.PromptInteraction`, `Misc.PaymentInteract`, `Misc.TradeInteraction`.
 - `Magic.EndCharge`, `Combat.EndWeaponCharge`, `Combat.SuperCharge`, `Boats.Castaway`.
 - Player char name example: "Everette Buren (PhamhuyuBNi8)". Currency = Galleons (a UI stat, **no world pickup** → "money ESP" has nothing to highlight).
-- Boat (spawned): `workspace.Boats.<Username>Boat`. Rowboat. Movers on `Center`: `SailV`(BodyVelocity speed), `TurnG`(BodyGyro turn), `FloatP`(BodyPosition). `SteerSeat`(VehicleSeat) MaxSpeed 30 / TurnSpeed 2. `BoatHandler` is a **server** Script (RunContext server) — speed boost likely needs client-owned physics override of SailV while steering; **untested** (needs someone in the seat).
+- Boat: `workspace.Boats.<Username>Boat` (or match by `Owner` ObjectValue==LP). Movers on `Center`(Part): `SailV`(BodyVelocity speed), `TurnG`(BodyGyro turn), `FloatP`(BodyPosition). Boat also has `SteerSeat`(VehicleSeat, MaxSpeed ~43 on NPC boats), `Speed`(IntValue), `Dura`/`MaxDura`(IntValue hull HP), `Level`, `PlayerShipDamagePercent`. `BoatHandler` is a **server** Script. Boat-speed/turn built against MaxSpeed/Speed/TurnG (not raw SailV.Velocity → avoids runaway); **needs the player's own boat to verify** (none spawned during build).
 
-## HONEST server-side limits (never advertise as working)
-AO health/damage/stats are **server-authoritative**. NOT deliverable client-side:
-- Damage multiplier / one-shot (client only reports *who* was hit, server computes damage from stats)
-- God mode / infinite health (server kills you regardless of client HP pin)
-- Modify armor / weapon stats (server data store)
-- Infinite Magic Energy (energy deducted server-side on cast; no client cost remote)
-- No boat sink / infinite Dura (server-owned IntValue)
-Discover-all-islands = client map visual only, does NOT persist (server `DiscoveredAreas`).
+## Damage model — CORRECTED (earlier note was wrong)
+Previous handoff claimed damage is fully server-authoritative and a multiplier is impossible. **That was wrong** — proven live.
+- The attacker's client fires `Deal*Damage:FireServer(_, attacker, victim, weapon, action, ...)`. Captured outgoing fist hit (Cobalt):
+  `DealStrengthDamage:FireServer(0, LocalPlayer.Character, <target>, Character["Basic Combat"], "Attack", nil, nil)` → **attacker = arg #2, victim = arg #3. No damage number is sent** (server computes magnitude from stats).
+- Because the magnitude is server-side, you cannot scale a damage argument — but each `FireServer` is processed as one independent hit. **"Damage multiplier = repeat the damage"**: re-send the exact outgoing call N times → N× damage. Confirmed: fresh 100-HP Jaw Pirate died in one swing at x5.
+- The multiplier hook refires **only** when `args[2]==LP.Character and args[3]~=LP.Character` (you are the attacker). This fixes the bug where x5 also multiplied **incoming** NPC damage — incoming fires with the NPC as arg #2, so the guard excludes it. (AO simulates nearby NPC attacks on the victim's client, which is why incoming went through the hook at all.)
+- Covered remotes: `DealStrengthDamage, DealWeaponDamage, DealSWDamage, DealAttackDamage, DealSideDamage, DealBossDamage`.
+- **God mode** uses the same channel inverted: drop the incoming Deal* (victim==you). Built, default off, **needs a real NPC hit to confirm** the server honors the client-side block rather than applying damage server-side.
+
+## Still genuinely limited / needs RE (do not advertise as working)
+- Modify armor / weapon stats — likely server data store; not yet RE'd. The user insists another hub does it → spy the equip/stat remotes before concluding.
+- Infinite Magic Energy — energy deducted server-side on cast; no client cost remote found yet.
+- No boat sink / infinite Dura — server-owned IntValue.
+- Discover-all-islands — map visual is client-side but persistence is server `DiscoveredAreas`; needs the discovery remote spied (fire it per-island) to make it stick. Not yet built.
+- **Boat kill (magic/melee)** — `Magic.DealDamageBoat` / `Combat.DealDamageBoat2` / `Combat.DealDamageBoatSW` are client-fired but arg layout (which arg is the target boat / the Dura hit) is **not captured**. Capture it exactly like the fist hit: spy the remote while attacking an enemy boat, then feed it into the same refire path.
+- **Auto-wash** — user says "can be spied from a brig"; the wash remote/flow is not yet captured. Needs a spy while the action is performed.
+- **Arcanium / money ESP** — Galleons are a UI stat with **no world pickup** to highlight (reconfirmed: no Drops/Money folder, nothing money-named in workspace). Arcanium as a world item was not present during build; need a live instance to find its container before ESP is possible.
 
 ## UI port — make AO use the hub UI (not a bespoke one)
 King's requirement: AO must use the SAME in-hub UI framework as the other modules, so every game looks identical. The framework is the shared one already used by the existing modules — reuse it, build AO's own tabs on it, and wire each toggle/slider/button to the `AxiomAO_*` flags/functions listed above. Keep the bespoke dev UI only as a stopgap for testing. (Framework internals and the build/packaging pipeline are intentionally kept out of this public repo — see the private build notes / local working copy on the dev machine.)
 
-## NEXT backlog (from ideas agent, value-ranked)
-1. **Auto-Fishing** ⭐ — #1 AO farm. Find bite→reel remotes/minigame, auto-complete.
-2. **Boat speed + turn** — boat spawned; override `Center.SailV`/`TurnG` while steering (test for rubber-band).
-3. **Boat kill magic/melee** — `Magic.DealDamageBoat` / `Combat.DealDamageBoat2` are client-fired (needs boat cannons + args mapped).
-4. Ship / Sea-Monster / NPC ESP — trivial extension of chest-ESP highlight loop.
-5. Auto-Dig (`Misc.Dig`), Server-hop, Fullbright/No-Fog, Camera FOV.
+## NEXT backlog (value-ranked)
+1. **Verify on a clean client** — reload the session hooks got stacked during RE this pass (test teleport is AC-reset; combat-feature verify needs a real NPC hit). Rejoin, inject core fresh, then: confirm god mode (take an NPC hit with it on), boat speed/turn (spawn your boat, steer), damage mult incoming-safety (take a hit with mult on — should be 1x).
+2. **Boat kill magic/melee** — spy `Magic.DealDamageBoat` / `Combat.DealDamageBoat2` / `DealDamageBoatSW` while attacking an enemy boat; map the target-boat arg; refire like the fist hit.
+3. **Discover all islands** — spy the discovery remote on entering a new area; fire it per island so it persists in `DiscoveredAreas`.
+4. **Auto-wash** — spy the wash flow from a brig; replay it.
+5. **Armor stat edit** — spy equip/stat remotes; only ship if a client-trusted path exists.
+6. **Auto-Fishing** ⭐ — #1 AO farm. Find bite→reel remotes/minigame, auto-complete.
+7. Ship / Sea-Monster / NPC ESP — trivial extension of chest-ESP highlight loop.
+8. Auto-Dig (`Misc.Dig`), Server-hop, Fullbright/No-Fog, Camera FOV.
 
 ## Files in this folder
 - `AxiomAO_core.luau` — one-shot install of all working features (authoritative latest source).
