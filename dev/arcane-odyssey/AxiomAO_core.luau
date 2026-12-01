@@ -32,51 +32,72 @@ g.AxiomAO_boat_speed    = (g.AxiomAO_boat_speed==nil)  and false or g.AxiomAO_bo
 g.AxiomAO_boat_speedMul = g.AxiomAO_boat_speedMul or 2
 g.AxiomAO_boat_turn     = (g.AxiomAO_boat_turn==nil)   and false or g.AxiomAO_boat_turn
 g.AxiomAO_boat_turnMul  = g.AxiomAO_boat_turnMul  or 3
+g.AxiomAO_boatkill      = (g.AxiomAO_boatkill==nil)    and false or g.AxiomAO_boatkill
+g.AxiomAO_boatkillMult  = g.AxiomAO_boatkillMult  or 15       -- boat-damage repeat count
 
 -- ============================================================
--- 1) COMBAT HOOK — No Fall · No Stamina · God Mode · Damage Multiplier
--- AO reports combat from the client: the attacker's client fires
--- Deal*Damage(_, attacker, victim, ...) — attacker is arg #2, victim #3.
---   nofall/nostam : drop FallDamage / StaminaCost FireServer
---   godmode       : drop incoming Deal* (victim == you, attacker ~= you)
---   dmgMult       : re-send outgoing Deal* (attacker == you) N times
--- One hook owns all four; flags switch behaviour live.
+-- 1) COMBAT HOOK — No Fall · No Stamina · God Mode · Damage Mult · Boat Kill
+-- AO reports combat from the client. Each Deal* remote puts attacker and
+-- victim at DIFFERENT arg slots (melee/weapon: attacker #2 victim #3;
+-- magic: attacker #1 victim #2), so the map is per-remote — a fixed slot
+-- would multiply INCOMING magic onto you. Boat remotes need only the
+-- attacker slot (the target is a boat, never you). Slots verified in
+-- RS.Modules.AttackClient.
+--   nofall/nostam : drop FallDamage / StaminaCost
+--   godmode       : drop incoming Deal* (you are the victim)
+--   dmgMult       : re-send outgoing Deal* (you are the attacker) N times
+--   boatkill      : re-send outgoing boat damage N times
 -- ============================================================
 do
   local Combat = game:GetService("ReplicatedStorage").RS.Remotes.Combat
   local FallDamage  = Combat:FindFirstChild("FallDamage")
   local StaminaCost = Combat:FindFirstChild("StaminaCost")
-  local DMG = {
-    DealStrengthDamage=true, DealWeaponDamage=true, DealSWDamage=true,
-    DealAttackDamage=true, DealSideDamage=true, DealBossDamage=true,
+  local PDMG = {   -- {attackerSlot, victimSlot}
+    DealStrengthDamage={2,3}, DealWeaponDamage={2,3}, DealSWDamage={2,3}, DealAttackDamage={1,2},
   }
+  local BDMG = { DealDamageBoat2=2, DealDamageBoatSW=2, DealDamageBoat=1 }  -- attackerSlot
   if not g.AxiomAO_hook_installed then
     g.AxiomAO_hook_installed = true
     local mt  = getrawmetatable(game)
     local old = mt.__namecall
     g.AxiomAO_hook_old = old
     local refiring = false
+    local function repeatFire(self, args, times)
+      refiring = true
+      for _=2, times do
+        pcall(function() self:FireServer(table.unpack(args,1,args.n)) end)
+      end
+      refiring = false
+    end
     setreadonly(mt, false)
     mt.__namecall = newcclosure(function(self, ...)
       if not refiring and getnamecallmethod()=="FireServer" and typeof(self)=="Instance" then
         if (self==FallDamage and g.AxiomAO_nofall) or (self==StaminaCost and g.AxiomAO_nostam) then
           return
         end
-        if DMG[self.Name] then
-          local char = LP.Character
-          if char then
+        local char = LP.Character
+        if char then
+          local p = PDMG[self.Name]
+          if p then
             local args = table.pack(...)
-            local attacker, victim = args[2], args[3]
+            local attacker, victim = args[p[1]], args[p[2]]
             if g.AxiomAO_godmode and victim==char and attacker~=char then
               return
             end
             local m = g.AxiomAO_dmgMult
             if type(m)=="number" and m>1 and attacker==char and victim~=char then
-              refiring = true
-              for _=2, math.floor(m) do
-                pcall(function() self:FireServer(table.unpack(args,1,args.n)) end)
+              repeatFire(self, args, math.floor(m))
+            end
+          else
+            local slot = BDMG[self.Name]
+            if slot then
+              local m = 1
+              if g.AxiomAO_boatkill then m = g.AxiomAO_boatkillMult or 15 end
+              if type(g.AxiomAO_dmgMult)=="number" and g.AxiomAO_dmgMult>m then m = g.AxiomAO_dmgMult end
+              if m>1 then
+                local args = table.pack(...)
+                if args[slot]==char then repeatFire(self, args, math.floor(m)) end
               end
-              refiring = false
             end
           end
         end
@@ -400,10 +421,10 @@ end
 -- ============================================================
 -- 7) BOAT — speed + rotation (your own boat)
 -- Boat: Center{SailV BodyVelocity, TurnG BodyGyro}, SteerSeat(VehicleSeat),
--- Speed(IntValue), Dura/MaxDura(hull HP). The driver's client owns the boat
--- assembly, so raising MaxSpeed/Speed (drive) and TurnG torque (heading)
--- holds. SailV.Velocity is left to the boat script to avoid runaway.
--- NEEDS LIVE VERIFY: requires the player's own spawned boat.
+-- Dura/MaxDura(hull HP). VERIFIED LIVE: the driver's client owns the boat
+-- assembly — a direct SailV.Velocity write moved the boat at 50 with stock
+-- MaxSpeed 30 (server did not clamp), and MaxSpeed/Speed writes persisted.
+-- Speed rescales the script-set SailV while moving; turn boosts TurnG.
 -- ============================================================
 do
   local function myBoat()
@@ -428,27 +449,29 @@ do
             if b then
               local center = b:FindFirstChild("Center")
               local seat   = b:FindFirstChild("SteerSeat")
-              local speed  = b:FindFirstChild("Speed")
-              if g.AxiomAO_boat_speed then
-                local mul = g.AxiomAO_boat_speedMul or 2
-                if seat and seat:IsA("VehicleSeat") then seat.MaxSpeed = math.max(seat.MaxSpeed, 43*mul) end
-                if speed and speed:IsA("IntValue") then speed.Value = math.max(speed.Value, math.floor(43*mul)) end
-                local sail = center and center:FindFirstChild("SailV")
-                if sail and sail:IsA("BodyVelocity") then sail.MaxForce = Vector3.new(1,1,1)*1e9 end
-              end
-              if g.AxiomAO_boat_turn then
-                local tmul = g.AxiomAO_boat_turnMul or 3
-                local turn = center and center:FindFirstChild("TurnG")
-                if turn and turn:IsA("BodyGyro") then
-                  turn.MaxTorque = Vector3.new(1,1,1)*1e9
-                  turn.P = math.max(turn.P, 3000*tmul)
-                  turn.D = math.max(turn.D, 500)
+              local sail   = center and center:FindFirstChild("SailV")
+              local turn   = center and center:FindFirstChild("TurnG")
+              -- Speed: the boat script drives SailV.Velocity from the player's
+              -- throttle. Only when it is already moving (>8) do we rescale that
+              -- vector to a fixed boosted magnitude — keeps the steer direction,
+              -- never compounds, and leaves a released throttle at a dead stop.
+              if g.AxiomAO_boat_speed and sail and sail:IsA("BodyVelocity") then
+                sail.MaxForce = Vector3.new(1,1,1)*1e9
+                local v = sail.Velocity
+                if v.Magnitude > 8 then
+                  sail.Velocity = v.Unit * (30 * (g.AxiomAO_boat_speedMul or 2))
                 end
+                if seat and seat:IsA("VehicleSeat") then seat.MaxSpeed = math.max(30, 30*(g.AxiomAO_boat_speedMul or 2)) end
+              end
+              if g.AxiomAO_boat_turn and turn and turn:IsA("BodyGyro") then
+                turn.MaxTorque = Vector3.new(1,1,1)*1e9
+                turn.P = math.max(turn.P, 3000*(g.AxiomAO_boat_turnMul or 3))
+                turn.D = math.max(turn.D, 500)
               end
             end
           end)
         end
-        task.wait(0.1)
+        RunService.Heartbeat:Wait()
       end
     end)
   end

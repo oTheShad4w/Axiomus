@@ -22,12 +22,13 @@ Status snapshot for continuing on a second account. AO = Arcane Odyssey.
 | Anti-AFK | `AxiomAO_antiafk` | VirtualUser on LP.Idled |
 | **Damage Multiplier** ✅ | `AxiomAO_dmgMult` (1=off, 1..100), `AxiomAO_setDmgMult(n)` | **CONFIRMED LIVE** — fresh Jaw Pirate one-shot at x5. See mechanism below. |
 
-### NEW this pass — needs live verify (built, default OFF)
+### NEW this pass
 | Feature | flag | status |
 |---|---|---|
-| God Mode | `AxiomAO_godmode` (bool) | blocks **incoming** Deal* (victim==you). Logic sound; needs a real NPC hit to confirm AO routes incoming damage through the client. |
-| Boat Speed | `AxiomAO_boat_speed`, `AxiomAO_boat_speedMul` | raises `SteerSeat.MaxSpeed` + `Speed` IntValue on your boat. Needs player's own boat to verify (no boat spawned during build). |
-| Boat Rotation | `AxiomAO_boat_turn`, `AxiomAO_boat_turnMul` | boosts `Center.TurnG` (BodyGyro) P/torque. Same verify caveat. |
+| **Boat Speed** ✅ | `AxiomAO_boat_speed`, `AxiomAO_boat_speedMul` (×, def 2) | **VERIFIED LIVE** — direct `SailV.Velocity` rescale while driving moved the boat at ~60 (peak 95) vs stock 30; server did not clamp. Only rescales when already moving (keeps steer dir, no runaway, dead stop on release). |
+| Boat Rotation | `AxiomAO_boat_turn`, `AxiomAO_boat_turnMul` (def 3) | boosts `Center.TurnG` (BodyGyro) P/torque. Applied; feel-test while steering. |
+| **Boat Kill** | `AxiomAO_boatkill`, `AxiomAO_boatkillMult` (def 15) | repeat-fires outgoing boat damage (`DealDamageBoat2`/`DealDamageBoatSW` attacker=arg2, `Magic.DealDamageBoat` attacker=arg1). Same proven repeat mechanism as dmg mult. **Needs you to attack an enemy boat once** to confirm Dura drops ~N×. |
+| God Mode | `AxiomAO_godmode` (bool) | drops **incoming** Deal* (you are the victim). Covers melee/weapon/magic via the per-remote map below. Built, default off — needs a real NPC hit to confirm AO applies that damage client-side. |
 
 ### Chest opening — the real mechanism (important)
 - Open remote: **`ReplicatedStorage.RS.Remotes.Misc.OpenChest:FireServer(chestModel)`** (found via find-remote-callers in `Modules.Inventory`). The client also parents a transient `BoolValue "Open"` to the chest first.
@@ -48,8 +49,11 @@ Previous handoff claimed damage is fully server-authoritative and a multiplier i
 - The attacker's client fires `Deal*Damage:FireServer(_, attacker, victim, weapon, action, ...)`. Captured outgoing fist hit (Cobalt):
   `DealStrengthDamage:FireServer(0, LocalPlayer.Character, <target>, Character["Basic Combat"], "Attack", nil, nil)` → **attacker = arg #2, victim = arg #3. No damage number is sent** (server computes magnitude from stats).
 - Because the magnitude is server-side, you cannot scale a damage argument — but each `FireServer` is processed as one independent hit. **"Damage multiplier = repeat the damage"**: re-send the exact outgoing call N times → N× damage. Confirmed: fresh 100-HP Jaw Pirate died in one swing at x5.
-- The multiplier hook refires **only** when `args[2]==LP.Character and args[3]~=LP.Character` (you are the attacker). This fixes the bug where x5 also multiplied **incoming** NPC damage — incoming fires with the NPC as arg #2, so the guard excludes it. (AO simulates nearby NPC attacks on the victim's client, which is why incoming went through the hook at all.)
-- Covered remotes: `DealStrengthDamage, DealWeaponDamage, DealSWDamage, DealAttackDamage, DealSideDamage, DealBossDamage`.
+- **Attacker/victim arg slots differ per remote** (verified in `RS.Modules.AttackClient`) — using a fixed slot would multiply INCOMING magic onto you:
+  - `DealStrengthDamage` / `DealWeaponDamage` / `DealSWDamage` → **attacker arg #2, victim arg #3**
+  - `DealAttackDamage` (magic) → **attacker arg #1, victim arg #2**
+  - boat: `DealDamageBoat2` / `DealDamageBoatSW` → attacker #2 (target boat #3); `Magic.DealDamageBoat` → attacker #1
+- The hook refires only when `args[attackerSlot]==LP.Character and args[victimSlot]~=LP.Character` (you are the attacker, not the victim), so incoming NPC/magic damage (NPC in the attacker slot) is never multiplied. AO simulates nearby NPC attacks on the victim's client, which is why incoming reaches the hook at all. `DealSideDamage`/`DealBossDamage` are **excluded** — they have multiple/ambiguous call layouts, not worth the incoming-safety risk.
 - **God mode** uses the same channel inverted: drop the incoming Deal* (victim==you). Built, default off, **needs a real NPC hit to confirm** the server honors the client-side block rather than applying damage server-side.
 
 ## Still genuinely limited / needs RE (do not advertise as working)
@@ -66,7 +70,7 @@ King's requirement: AO must use the SAME in-hub UI framework as the other module
 
 ## NEXT backlog (value-ranked)
 1. **Verify on a clean client** — reload the session hooks got stacked during RE this pass (test teleport is AC-reset; combat-feature verify needs a real NPC hit). Rejoin, inject core fresh, then: confirm god mode (take an NPC hit with it on), boat speed/turn (spawn your boat, steer), damage mult incoming-safety (take a hit with mult on — should be 1x).
-2. **Boat kill magic/melee** — spy `Magic.DealDamageBoat` / `Combat.DealDamageBoat2` / `DealDamageBoatSW` while attacking an enemy boat; map the target-boat arg; refire like the fist hit.
+2. **Boat kill** — IMPLEMENTED (`AxiomAO_boatkill`); arg slots mapped from AttackClient. Just needs you to attack an enemy boat once to confirm Dura drops ~N×.
 3. **Discover all islands** — spy the discovery remote on entering a new area; fire it per island so it persists in `DiscoveredAreas`.
 4. **Auto-wash** — spy the wash flow from a brig; replay it.
 5. **Armor stat edit** — spy equip/stat remotes; only ship if a client-trusted path exists.
