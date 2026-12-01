@@ -27,7 +27,7 @@ Status snapshot for continuing on a second account. AO = Arcane Odyssey.
 |---|---|---|
 | **Boat Speed** ✅ | `AxiomAO_boat_speed`, `AxiomAO_boat_speedMul` (×, def 2) | **VERIFIED LIVE** — direct `SailV.Velocity` rescale while driving moved the boat at ~60 (peak 95) vs stock 30; server did not clamp. Only rescales when already moving (keeps steer dir, no runaway, dead stop on release). |
 | Boat Rotation | `AxiomAO_boat_turn`, `AxiomAO_boat_turnMul` (def 3) | boosts `Center.TurnG` (BodyGyro) P/torque. Applied; feel-test while steering. |
-| **Boat Kill** | `AxiomAO_boatkill`, `AxiomAO_boatkillMult` (def 15) | repeat-fires outgoing boat damage (`DealDamageBoat2`/`DealDamageBoatSW` attacker=arg2, `Magic.DealDamageBoat` attacker=arg1). Same proven repeat mechanism as dmg mult. **Needs you to attack an enemy boat once** to confirm Dura drops ~N×. |
+| **Boat Kill** | `AxiomAO_boatkill`, `AxiomAO_boatkillMult` (def 15) | repeat-fires outgoing boat damage (`DealDamageBoat2`/`DealDamageBoatSW` attacker=arg2, `Magic.DealDamageBoat` attacker=arg1). Same proven repeat mechanism as dmg mult. **Could not verify this session** — see knockback note below; the repeat multiplies a real boat hit, so verify once a real boat hit can be landed. |
 | God Mode | `AxiomAO_godmode` (bool) | drops **incoming** Deal* (you are the victim). Covers melee/weapon/magic via the per-remote map below. Built, default off — needs a real NPC hit to confirm AO applies that damage client-side. |
 
 ### Chest opening — the real mechanism (important)
@@ -56,6 +56,15 @@ Previous handoff claimed damage is fully server-authoritative and a multiplier i
 - The hook refires only when `args[attackerSlot]==LP.Character and args[victimSlot]~=LP.Character` (you are the attacker, not the victim), so incoming NPC/magic damage (NPC in the attacker slot) is never multiplied. AO simulates nearby NPC attacks on the victim's client, which is why incoming reaches the hook at all. `DealSideDamage`/`DealBossDamage` are **excluded** — they have multiple/ambiguous call layouts, not worth the incoming-safety risk.
 - **God mode** uses the same channel inverted: drop the incoming Deal* (victim==you). Built, default off, **needs a real NPC hit to confirm** the server honors the client-side block rather than applying damage server-side.
 
+## Session findings to continue with (boat-kill aura + infinite energy)
+- **Pirate/NPC ships knock you back**: you cannot swim/approach an enemy ship on foot (a pushback field throws the character back). BUT while **seated on your own boat** next to the enemy ship there is no pushback. So the real feature the user wants is a **passive magic kill-aura that runs while you are in your boat's SteerSeat** and auto-damages nearby enemy boats / NPCs.
+- **Why fabricating the cast does not work**: firing `Magic.DealDamageBoat` / `DealAttackDamage` with made-up args does nothing (same as the fist test — server needs the real cast args: magic type, charge, hit position…). So the aura must **capture a real cast and replay it** with the target swapped:
+  1. While seated by an enemy boat, have the user cast Explosion Magic AT the boat once. The boatkill+log hook (`dev/arcane-odyssey/_boatkill_test.luau`, prints `[AxAO bk] <remote> | 1=.. 2=.. ...`) records the exact args and which slot holds the target boat instance.
+  2. Build the aura: on each real cast (hook `DealAttackDamage`/`DealDamageBoat`), for every enemy boat/NPC within range, re-fire the captured call with the **target slot** swapped to that boat/NPC. This reuses genuine cast data, so the server accepts it.
+  3. Gate it on `humanoid.SeatPart == boat.SteerSeat` so it only runs while driving, as the user asked.
+- **Infinite magic energy** (user asked): energy lives at **`LP.bin.Energy`** and **`LP.bin.TempEnergy`** (IntValue, ~58 here) — pinnable each Heartbeat exactly like Stamina (section 1). BUT magic cost is likely deducted **server-side** on cast (no client cost remote found), so pinning may only fix the UI. Test: pin both, cast repeatedly; if the server still blocks at 0, search for the energy-cost path / an `EndCharge`-adjacent check. Player currently has **Explosion Magic** (`bin.PouchItems` → "ToolSlot_Explosion Magic").
+- Useful live state: `bin.Region`="The Stepstones", `bin.Boat`="Rowboat", `bin.Stats`=[2,2,3,3], `bin.Energy`/`MaxStamina` as above.
+
 ## Still genuinely limited / needs RE (do not advertise as working)
 - Modify armor / weapon stats — **RE'd: server-authoritative.** No `ArmorStats`/client stat module exists; total stats are computed server-side from equipped gear. A client edit only changes local display, not real combat values. If a rival hub shows "armor stats," it is almost certainly cosmetic/visual — do not advertise as a real buff without proof of a client-trusted stat remote.
 - Infinite Magic Energy — energy deducted server-side on cast; no client cost remote found yet.
@@ -70,7 +79,8 @@ King's requirement: AO must use the SAME in-hub UI framework as the other module
 
 ## NEXT backlog (value-ranked)
 1. **Verify on a clean client** — reload the session hooks got stacked during RE this pass (test teleport is AC-reset; combat-feature verify needs a real NPC hit). Rejoin, inject core fresh, then: confirm god mode (take an NPC hit with it on), boat speed/turn (spawn your boat, steer), damage mult incoming-safety (take a hit with mult on — should be 1x).
-2. **Boat kill** — IMPLEMENTED (`AxiomAO_boatkill`); arg slots mapped from AttackClient. Just needs you to attack an enemy boat once to confirm Dura drops ~N×.
+2. **Boat-kill magic aura** (user's actual ask) — build the passive, seated-only aura per "Session findings" above: capture one real Explosion-Magic boat hit, then replay at nearby boats/NPCs while in the SteerSeat. `AxiomAO_boatkill` repeat-fire is already in; the aura is the missing piece.
+3. **Infinite magic energy** — pin `bin.Energy`/`bin.TempEnergy`; confirm whether casts are server-gated (see findings).
 3. **Discover all islands** — spy the discovery remote on entering a new area; fire it per island so it persists in `DiscoveredAreas`.
 4. **Auto-wash** — spy the wash flow from a brig; replay it.
 5. **Armor stat edit** — spy equip/stat remotes; only ship if a client-trusted path exists.
