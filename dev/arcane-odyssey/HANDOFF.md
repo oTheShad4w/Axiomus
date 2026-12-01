@@ -6,7 +6,6 @@ Status snapshot for continuing on a second account. AO = Arcane Odyssey.
 ## How to resume
 1. Connect to the Real executor, game open on AO (character in actual gameplay place, not char-creation).
 2. `build-script-index` (force) for the current place, then inject **`AxiomAO_core.luau`** (this folder) — installs every feature below into `getgenv()`.
-3. The dev UI is on the test machine at `Scripts/MCP/AxiomAO_UI.luau` (bespoke). **Next big task: replace it with the real hub framework UI (see "UI port" below) so AO matches Criminality.**
 
 ## WORKING features (confirmed live)
 | Feature | getgenv flag / fn | Notes |
@@ -74,9 +73,6 @@ Previous handoff claimed damage is fully server-authoritative and a multiplier i
 - **Auto-wash** — user says "can be spied from a brig"; the wash remote/flow is not yet captured. Needs a spy while the action is performed.
 - **Arcanium / money ESP** — **RE'd: not a world item.** Galleons are a UI currency; "Arcanium" (Arcanium1/Arcanium2) is a **ship-crafting material/currency** shown in Shipyard/InvFrame (`Basic.FFCD(..., "Arcanium1")`), not a pickup in `workspace`. No Drops/Money folder exists. There is nothing in the world to highlight — ESP does not apply. (Chest ESP already covers lootable containers.)
 
-## UI port — make AO use the hub UI (not a bespoke one)
-King's requirement: AO must use the SAME in-hub UI framework as the other modules, so every game looks identical. The framework is the shared one already used by the existing modules — reuse it, build AO's own tabs on it, and wire each toggle/slider/button to the `AxiomAO_*` flags/functions listed above. Keep the bespoke dev UI only as a stopgap for testing. (Framework internals and the build/packaging pipeline are intentionally kept out of this public repo — see the private build notes / local working copy on the dev machine.)
-
 ## NEXT backlog (value-ranked)
 1. **Verify on a clean client** — reload the session hooks got stacked during RE this pass (test teleport is AC-reset; combat-feature verify needs a real NPC hit). Rejoin, inject core fresh, then: confirm god mode (take an NPC hit with it on), boat speed/turn (spawn your boat, steer), damage mult incoming-safety (take a hit with mult on — should be 1x).
 2. **Boat-kill magic aura** (user's actual ask) — build the passive, seated-only aura per "Session findings" above: capture one real Explosion-Magic boat hit, then replay at nearby boats/NPCs while in the SteerSeat. `AxiomAO_boatkill` repeat-fire is already in; the aura is the missing piece.
@@ -91,4 +87,3 @@ King's requirement: AO must use the SAME in-hub UI framework as the other module
 ## Files in this folder
 - `AxiomAO_core.luau` — one-shot install of all working features (authoritative latest source).
 - `HANDOFF.md` — this file.
-- Bespoke dev UI lives on the test machine `Scripts/MCP/AxiomAO_UI.luau` (read-file it; to be replaced by the hub framework port).
